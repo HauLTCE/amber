@@ -1,0 +1,129 @@
+name: Publish to PyPI
+
+on:
+  workflow_run:
+    workflows: ["CI", "Quality & Coverage"]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.head_branch == 'main' ||
+        github.event.workflow_run.head_branch == 'master'))
+    runs-on: ubuntu-latest
+    outputs:
+      should_publish: ${{ steps.check.outputs.should_publish }}
+      target_ref: ${{ steps.check.outputs.target_ref }}
+    steps:
+      - name: Verify both CI and Quality & Coverage succeeded for commit
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          python - << 'EOF'
+          import json, os, urllib.request
+
+          event = os.environ["EVENT_NAME"]
+          sha = os.environ["HEAD_SHA"]
+          out_path = os.environ["GITHUB_OUTPUT"]
+
+          if event != "workflow_run":
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write("should_publish=true\n")
+                  f.write(f"target_ref={sha}\n")
+              print(f"Direct trigger ({event}); proceeding to publish {sha}")
+              raise SystemExit(0)
+
+          url = f"https://api.github.com/repos/{os.environ['REPO']}/actions/runs?head_sha={sha}&per_page=50"
+          req = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              runs = json.loads(resp.read().decode("utf-8")).get("workflow_runs", [])
+
+          required = {"CI": None, "Quality & Coverage": None}
+          for run in runs:
+              name = run.get("name")
+              if name in required and required[name] is None:
+                  required[name] = (run.get("status"), run.get("conclusion"))
+
+          print("Workflow status for", sha, ":", required)
+          all_ok = all(v == ("completed", "success") for v in required.values())
+          with open(out_path, "a", encoding="utf-8") as f:
+              f.write(f"should_publish={'true' if all_ok else 'false'}\n")
+              f.write(f"target_ref={sha}\n")
+          EOF
+
+  build:
+    needs: [gate]
+    if: needs.gate.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.target_ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run test suite before publishing
+        if: github.event_name != 'workflow_run'
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Build distribution packages
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  pypi-publish:
+    name: Upload release to PyPI
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/amber-dev
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Publish to PyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

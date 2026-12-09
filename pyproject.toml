@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amber-dev"
+version = "1.0.0"
+description = "The one-row database slicer: pull minimal, referentially valid, anonymized slices from SQLite databases or SQL dumps."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "HauLTCE" }
+]
+keywords = [
+    "database",
+    "slicer",
+    "sql",
+    "sqlite",
+    "postgres",
+    "mysql",
+    "foreign-key",
+    "anonymizer",
+    "testing",
+    "cli",
+    "zero-dependency",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.scripts]
+amber = "amber.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/HauLTCE/amber"
+Repository = "https://github.com/HauLTCE/amber"
+Issues = "https://github.com/HauLTCE/amber/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amber*"]
